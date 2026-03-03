@@ -1,0 +1,108 @@
+import { Octokit } from '@octokit/rest';
+
+export interface Env {
+	GITHUB_TOKEN: string;
+}
+
+export default {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		// 1. Chỉ chấp nhận phương thức POST và endpoint /submit
+		if (request.method === 'OPTIONS') {
+			return new Response(null, {
+				headers: {
+					'Access-Control-Allow-Origin': '*',
+					'Access-Control-Allow-Methods': 'POST, OPTIONS',
+					'Access-Control-Allow-Headers': 'Content-Type',
+				},
+			});
+		}
+
+		if (request.method !== 'POST') {
+			return new Response('Method not allowed', { status: 405 });
+		}
+
+		const url = new URL(request.url);
+		if (url.pathname !== '/submit') {
+			return new Response('Not found', { status: 404 });
+		}
+
+		try {
+			// 2. Lấy dữ liệu FormData từ request
+			const formData = await request.formData();
+			const jsondrawLib = formData.get('jsondrawLib') as File;
+			const title = formData.get('title') as string;
+			const authorName = formData.get('authorName') as string;
+			const githubHandle = formData.get('githubHandle') as string;
+
+			if (!jsondrawLib || !title) {
+				return new Response(JSON.stringify({ error: 'Missing required fields' }), {
+					status: 400,
+					headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+				});
+			}
+
+			// 3. Đọc nội dung file JSON Thư viện
+			const fileText = await jsondrawLib.text();
+
+			// 4. Khởi tạo Octokit để gọi API Github
+			const octokit = new Octokit({
+				auth: env.GITHUB_TOKEN,
+			});
+
+			// Cấu hình kho lưu trữ
+			const owner = 'HoangDuonng';
+			const repo = 'json-viz-libraries';
+
+			// Tạo tên đường dẫn file duy nhất dựa trên thời gian và tên tác giả
+			const timestamp = Date.now();
+			const sanitizedTitle = title.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+			const fileName = `${sanitizedTitle}-${timestamp}.jsondrawlib`;
+			const path = `libraries/${fileName}`;
+
+			// Encode nội dung file thành Base64 để Github API hiểu
+			// Cần dùng Uint8Array và btoa vì atob/btoa cũ không xử lý tốt unicode
+			// Dùng hàm btoa cho Nodejs / Cloudflare Worker
+			const fileBytes = new TextEncoder().encode(fileText);
+			const fileBase64 = btoa(String.fromCharCode(...fileBytes));
+
+			// 5. Gửi lên Github API
+			const response = await octokit.rest.repos.createOrUpdateFileContents({
+				owner,
+				repo,
+				path,
+				message: `Add new library: ${title} by ${authorName || githubHandle || 'Anonymous'}`,
+				content: fileBase64,
+				branch: 'main', // Đẩy thẳng vào nhánh main
+			});
+
+			// 6. Xây dựng URLs trả về cho Frontend
+			// URL raw từ GitHub để CDN tải file về
+			const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/${path}`;
+			// URL trang tải thư viện (để Json-viz tạo link hướng dẫn chia sẻ)
+			const libraryUrl = `https://jsonviz.online/?addLibrary=${encodeURIComponent(rawUrl)}`;
+
+			return new Response(
+				JSON.stringify({
+					success: true,
+					url: libraryUrl,
+					rawUrl: rawUrl,
+				}),
+				{
+					headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+				},
+			);
+		} catch (error: any) {
+			console.error('Error uploading library:', error);
+			return new Response(
+				JSON.stringify({
+					error: 'Failed to upload library',
+					details: error.message,
+				}),
+				{
+					status: 500,
+					headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+				},
+			);
+		}
+	},
+};
