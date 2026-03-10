@@ -4,6 +4,58 @@ export interface Env {
 	GITHUB_TOKEN: string;
 }
 
+const JSONDRAW_LIBRARY_TYPE = 'jsondrawlib';
+const LEGACY_LIBRARY_TYPES = new Set([
+	JSONDRAW_LIBRARY_TYPE,
+	'jsondraw',
+	'jsondrawLibrary',
+	'excalidrawlib',
+	'excalidrawLibrary',
+]);
+
+type LibraryPayload = {
+	type?: string;
+	version?: number;
+	source?: string;
+	libraryItems?: unknown[];
+	library?: unknown[];
+};
+
+const normalizeLibraryPayload = (fileText: string) => {
+	let payload: LibraryPayload;
+
+	try {
+		payload = JSON.parse(fileText) as LibraryPayload;
+	} catch {
+		throw new Error('Invalid library JSON');
+	}
+
+	if (!payload || typeof payload !== 'object' || !LEGACY_LIBRARY_TYPES.has(payload.type || '')) {
+		throw new Error('Invalid library type');
+	}
+
+	const libraryItems = Array.isArray(payload.libraryItems)
+		? payload.libraryItems
+		: Array.isArray(payload.library)
+			? payload.library
+			: null;
+
+	if (!libraryItems) {
+		throw new Error('Invalid library schema: missing libraryItems');
+	}
+
+	return JSON.stringify(
+		{
+			type: JSONDRAW_LIBRARY_TYPE,
+			version: payload.version === 1 ? 1 : 2,
+			source: payload.source || 'https://jsonviz.online/draw',
+			libraryItems,
+		},
+		null,
+		2,
+	);
+};
+
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		// 1. Chỉ chấp nhận phương thức POST và endpoint /submit
@@ -41,8 +93,9 @@ export default {
 				});
 			}
 
-			// 3. Đọc nội dung file JSON Thư viện
+			// 3. Đọc nội dung file JSON Thư viện và chuẩn hóa về jsondrawlib
 			const fileText = await jsondrawLib.text();
+			const normalizedLibraryText = normalizeLibraryPayload(fileText);
 
 			// 4. Khởi tạo Octokit để gọi API Github
 			const octokit = new Octokit({
@@ -62,7 +115,7 @@ export default {
 			// Encode nội dung file thành Base64 để Github API hiểu
 			// Cần dùng Uint8Array và btoa vì atob/btoa cũ không xử lý tốt unicode
 			// Dùng hàm btoa cho Nodejs / Cloudflare Worker
-			const fileBytes = new TextEncoder().encode(fileText);
+			const fileBytes = new TextEncoder().encode(normalizedLibraryText);
 			const fileBase64 = btoa(String.fromCharCode(...fileBytes));
 
 			// 5. Gửi lên Github API
@@ -78,8 +131,8 @@ export default {
 			// 6. Xây dựng URLs trả về cho Frontend
 			// URL raw từ GitHub để CDN tải file về
 			const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/${path}`;
-			// URL trang tải thư viện (để Json-viz tạo link hướng dẫn chia sẻ)
-			const libraryUrl = `https://jsonviz.online/?addLibrary=${encodeURIComponent(rawUrl)}`;
+			// URL trang tải thư viện (để Json-viz cài trực tiếp trên draw)
+			const libraryUrl = `https://jsonviz.online/draw?addLibrary=${encodeURIComponent(rawUrl)}`;
 
 			return new Response(
 				JSON.stringify({
