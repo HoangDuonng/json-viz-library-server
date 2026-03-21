@@ -125,7 +125,7 @@ export default {
 				path,
 				message: `Add new library: ${title} by ${authorName || githubHandle || 'Anonymous'}`,
 				content: fileBase64,
-				branch: 'main', // Đẩy thẳng vào nhánh main
+				branch: 'dev', // Đẩy vào nhánh dev, cần review PR trước khi merge vào main
 			});
 
 			// 6. Xây dựng URLs trả về cho Frontend
