@@ -116,7 +116,14 @@ export default {
 			// Cần dùng Uint8Array và btoa vì atob/btoa cũ không xử lý tốt unicode
 			// Dùng hàm btoa cho Nodejs / Cloudflare Worker
 			const fileBytes = new TextEncoder().encode(normalizedLibraryText);
-			const fileBase64 = btoa(String.fromCharCode(...fileBytes));
+			// Chunk để tránh "Maximum call stack size exceeded" khi file lớn
+			const CHUNK_SIZE = 8192;
+			let binaryStr = '';
+			for (let i = 0; i < fileBytes.length; i += CHUNK_SIZE) {
+				const chunk = fileBytes.subarray(i, i + CHUNK_SIZE);
+				binaryStr += String.fromCharCode(...chunk);
+			}
+			const fileBase64 = btoa(binaryStr);
 
 			// 5. Gửi lên Github API
 			const response = await octokit.rest.repos.createOrUpdateFileContents({
